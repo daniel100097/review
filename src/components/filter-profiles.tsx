@@ -1,27 +1,26 @@
-import type { useFilterRules } from "@/components/filter-rules";
+import { useFilterRules } from "@/components/filter-rules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { FilterProfileSettings } from "@/lib/filter-profiles";
-import { captureReviewFilters, type useReviewFilters } from "@/lib/review-filters";
+import { captureReviewFilters, useReviewFilters } from "@/lib/review-filters";
 import { queryClient, trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 /** Keep profile controls and mutations alive above the mobile drawer. */
-export function useFilterProfiles(
-  input: { sourceId: number; repo: string },
-  filters: ReturnType<typeof useReviewFilters>,
-  rules: ReturnType<typeof useFilterRules>,
-) {
+export function useFilterProfiles(input: { sourceId: number; repo: string }) {
   const repository = JSON.stringify([input.sourceId, input.repo]);
   const initialState = { repository, selectedId: "", name: "", confirmDelete: false, error: "", notice: "" };
   const [state, setState] = useState(initialState);
   if (state.repository !== repository) setState(initialState);
 
-  const list = useQuery(trpc.filterProfiles.list.queryOptions(input));
+  const list = useQuery({ ...trpc.filterProfiles.list.queryOptions(input), staleTime: 0 });
+  const defaultProfile = list.data?.find(profile => profile.isDefault);
+  const filters = useReviewFilters(Boolean(defaultProfile));
+  const rules = useFilterRules(filters);
   const selected = list.data?.find(profile => String(profile.id) === state.selectedId);
   const change = (changes: Partial<typeof state>, scope = input) => {
     const key = JSON.stringify([scope.sourceId, scope.repo]);
@@ -69,7 +68,42 @@ export function useFilterProfiles(
     },
     onError: failed,
   }));
-  const busy = save.isPending || remove.isPending;
+  const setDefault = useMutation(trpc.filterProfiles.setDefault.mutationOptions({
+    onSuccess: async (_, variables) => {
+      const { sourceId, repo, isDefault } = variables;
+      await queryClient.invalidateQueries({ queryKey: trpc.filterProfiles.list.queryKey({ sourceId, repo }) });
+      change({ error: "", notice: isDefault ? "Project default set." : "Project default cleared." }, variables);
+    },
+    onError: failed,
+  }));
+  const busy = save.isPending || remove.isPending || setDefault.isPending;
+  const apply = (profile: NonNullable<typeof selected>, asDefault = false) => {
+    try {
+      filters.replace(profile.settings, asDefault);
+      rules.editor.setRequest(profile.settings.request);
+      rules.editor.setDraft(profile.settings.rules?.rules.length ? JSON.stringify(profile.settings.rules, null, 2) : "");
+      rules.editor.setError("");
+      rules.editor.setNotice("");
+      rules.editor.ownRuleUpdate.current = undefined;
+      change({ selectedId: String(profile.id), error: "", notice: `Profile “${profile.name}” applied.`, confirmDelete: false });
+    } catch {
+      change({ error: "Could not apply this profile. Try again.", notice: "" });
+    }
+  };
+
+  // PullPage is keyed by PR. Decide once on entry, never on reset, Back, or a later profile refresh.
+  const initialized = useRef(false);
+  useLayoutEffect(() => {
+    if (initialized.current) return;
+    if (!filters.canApplyDefault || rules.editor.request || rules.editor.draft || rules.editor.generated.isPending || busy) {
+      initialized.current = true;
+      return;
+    }
+    if (list.isPending || list.isFetching) return;
+    initialized.current = true;
+    if (list.isSuccess && defaultProfile) apply(defaultProfile, true);
+  });
+
   const saveCurrent = (update: boolean) => {
     if (busy || (update && !selected)) return;
     const name = update ? selected!.name : state.name.trim();
@@ -88,13 +122,17 @@ export function useFilterProfiles(
 
   return {
     ...state,
+    reviewFilters: filters,
+    customFilters: rules,
     items: list.data ?? [],
     selected,
     loading: list.isPending,
     loadError: list.error?.message,
     retry: () => { void list.refetch(); },
     busy,
-    pending: save.isPending ? (save.variables?.id === undefined ? "Saving profile…" : "Updating profile…") : remove.isPending ? "Deleting profile…" : "",
+    pending: save.isPending ? (save.variables?.id === undefined ? "Saving profile…" : "Updating profile…")
+      : remove.isPending ? "Deleting profile…"
+      : setDefault.isPending ? "Updating project default…" : "",
     applyingBlocked: rules.editor.generated.isPending,
     select: (selectedId: string) => change({ selectedId, confirmDelete: false, error: "", notice: "" }),
     setName: (name: string) => change({ name, error: "", notice: "" }),
@@ -102,17 +140,12 @@ export function useFilterProfiles(
     update: () => saveCurrent(true),
     apply: () => {
       if (!selected || busy || rules.editor.generated.isPending) return;
-      try {
-        filters.replace(selected.settings);
-        rules.editor.setRequest(selected.settings.request);
-        rules.editor.setDraft(selected.settings.rules?.rules.length ? JSON.stringify(selected.settings.rules, null, 2) : "");
-        rules.editor.setError("");
-        rules.editor.setNotice("");
-        rules.editor.ownRuleUpdate.current = undefined;
-        change({ error: "", notice: `Profile “${selected.name}” applied.`, confirmDelete: false });
-      } catch {
-        change({ error: "Could not apply this profile. Try again.", notice: "" });
-      }
+      apply(selected);
+    },
+    toggleDefault: () => {
+      if (!selected || busy) return;
+      change({ error: "", notice: "", confirmDelete: false });
+      setDefault.mutate({ ...input, id: selected.id, isDefault: !selected.isDefault });
     },
     askDelete: () => change({ confirmDelete: true, error: "", notice: "" }),
     cancelDelete: () => change({ confirmDelete: false }),
@@ -181,7 +214,7 @@ export function FilterProfilesPanel({ profiles }: { profiles: ReturnType<typeof 
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={NO_PROFILE} className="text-[13px] text-muted-foreground pointer-coarse:min-h-9">None</SelectItem>
-              {profiles.items.map(profile => <SelectItem key={profile.id} value={String(profile.id)} className="text-[13px] pointer-coarse:min-h-9">{profile.name}</SelectItem>)}
+              {profiles.items.map(profile => <SelectItem key={profile.id} value={String(profile.id)} className="text-[13px] pointer-coarse:min-h-9">{profile.name}{profile.isDefault && " (default)"}</SelectItem>)}
             </SelectContent>
           </Select>
           <Button type="button" size="sm" disabled={!profiles.selected || profiles.busy || profiles.applyingBlocked} onClick={profiles.apply}
@@ -205,6 +238,12 @@ export function FilterProfilesPanel({ profiles }: { profiles: ReturnType<typeof 
           </p>
           {!empty && (
             <div className="flex flex-wrap gap-2">
+              <Button type="button" size="xs" variant="outline" disabled={!profiles.selected || profiles.busy} onClick={profiles.toggleDefault}
+                title={profiles.selected?.isDefault
+                  ? "Stop applying this profile automatically to new reviews"
+                  : "Use this profile when opening a review in this project without filters in the URL"}>
+                {profiles.selected?.isDefault ? "Clear project default" : "Set as project default"}
+              </Button>
               <Button type="button" size="xs" variant="outline" disabled={!profiles.selected || profiles.busy} onClick={profiles.update}
                 title={selectedName ? `Save the current filters over “${selectedName}”` : "Choose a profile to update"}>
                 Update

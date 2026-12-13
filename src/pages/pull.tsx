@@ -1,6 +1,6 @@
 import { CommentForm, CommentItem } from "@/components/comment";
 import { DiffList, type File } from "@/components/diff-list";
-import { FilterRulesPanel, useFilterRules } from "@/components/filter-rules";
+import { FilterRulesPanel } from "@/components/filter-rules";
 import { FilterProfilesPanel, useFilterProfiles } from "@/components/filter-profiles";
 import { FlowmarkPanel, useFlowmark } from "@/components/flowmark";
 import { Markdown } from "@/components/markdown";
@@ -21,7 +21,7 @@ import type { CompiledFilterRules } from "@/lib/filter-rules";
 import { isInHiddenFolder, isTestOrGenerated } from "@/lib/hidden-files";
 import { changeView, parse } from "@/lib/parsed-file";
 import { routes } from "@/lib/routes";
-import { useReviewFilters } from "@/lib/review-filters";
+import type { useReviewFilters } from "@/lib/review-filters";
 import { queryClient, trpc } from "@/lib/trpc";
 import { timeAgo } from "@/lib/utils";
 import type { LinePosition } from "@/server/providers/types";
@@ -38,7 +38,8 @@ export function PullPage({ sourceId, repo, number }: { sourceId: number; repo: s
   const pull = useQuery(trpc.pulls.get.queryOptions(input));
   const files = useQuery(trpc.pulls.files.queryOptions(input));
   const comments = useQuery(trpc.pulls.comments.queryOptions(input));
-  const reviewFilters = useReviewFilters();
+  const profiles = useFilterProfiles({ sourceId, repo });
+  const { reviewFilters, customFilters: filters } = profiles;
   const commentsHidden = reviewFilters.hideReviewComments;
   const visibleComments = useMemo(() => commentsHidden ? [] : comments.data ?? [], [commentsHidden, comments.data]);
   const toggleComments = () => reviewFilters.setToggle("hideReviewComments", !commentsHidden);
@@ -88,8 +89,6 @@ export function PullPage({ sourceId, repo, number }: { sourceId: number; repo: s
   const findAfterDrawer = useRef(false);
   const byContributor = useContributorFilter(input, reviewFilters.by);
   const filterKey = `${sourceId}:${repo}:${number}`;
-  const filters = useFilterRules(reviewFilters);
-  const profiles = useFilterProfiles({ sourceId, repo }, reviewFilters, filters);
   const hiding = useHiddenFiles(files.data, reviewFilters, byContributor.only, filters.compiled);
   const walkthrough = useWalkthrough(input);
   const groups = walkthrough.latest?.result?.groups;

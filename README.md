@@ -96,13 +96,15 @@ On phones and tablets a bar at the bottom has **Files** (a drawer with the tree;
 
 **Ctrl+F** (or **Cmd+F**, or the toolbar's magnifying glass) searches code and filenames across the complete filtered diff, including collapsed files. **Enter** finds the next match, **Shift+Enter** the previous one, and **Escape** closes search. Matches are highlighted and scrolled into view even when their rows were not mounted.
 
-All review filters live in the URL. Opening a PR link without filter parameters starts unfiltered, regardless of older browser settings or hidden folders saved for the repository. **Reset filters** clears them together. Copy the full URL to preserve the view, including its custom rules; browser Back and Forward restore previous filter choices.
+All review filters live in the URL. A PR link without filter parameters opens with the project's default profile if one is set. Otherwise it opens unfiltered. Explicit filters in a link always take precedence. **Reset filters** clears the current view. When the project has a default, clearing the last filter adds `skipDefault=1` so reloading or sharing the link keeps it unfiltered. Browser Back and Forward restore previous filter choices.
 
 The query parameters are `hideTests=1`, `hideCommentChanges=1`, `hideReviewComments=1`, `by=<contributor>`, and repeated `hideFolder=<path>` entries. Full custom rules live in the URL fragment as `#rules=<JSON>` (plus `rulesPaused=1` when paused), so large rule sets do not exceed HTTP request URL limits. No saved rule ID or browser storage is needed to open the link elsewhere.
 
 Folders affected by any filter show an amber hidden-file count, including parents of hidden subfolders. Filtered folders stay in the tree so you can see which parts of the change are excluded. The eye next to a folder hides it; hidden folders are listed in **Filters**, where they can be shown again.
 
-**Profiles** (at the bottom of **Filters**) save named setups per repository on the UI server, available across browsers and devices. **Save current as…** captures the applied filters and the AI instruction; apply any rule draft before saving. Choose a saved profile and **Apply** to replace the current PR's filters; under **Manage**, **Update** saves your current setup over it and **Delete** removes it. Profiles never apply automatically, and applying one keeps the complete filter settings in the URL, so shared links work independently of the profile.
+**Profiles** (at the bottom of **Filters**) save named setups per repository on the UI server, available across browsers and devices. **Save current as…** captures the applied filters and the AI instruction; apply any rule draft before saving. Choose a saved profile and **Apply** to replace the current PR's filters. Under **Manage**, **Update** saves your current setup over the selected profile and **Delete** removes it.
+
+To use a profile automatically, select it and choose **Manage → Set as project default**. Each repository on each forge source can have one default. Setting another replaces it. **Clear project default** or deleting the default stops automatic application. Changing the default leaves the current review alone. When a profile is applied, the URL includes its full filter settings so shared links work independently of the profile.
 
 Reusable path/line rules and hidden folders work across PRs. Exact AI selections apply only to their original patch; the saved instruction is restored in **Custom filters**, where **Generate** can analyze the current PR again.
 

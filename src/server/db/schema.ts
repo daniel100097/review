@@ -1,4 +1,5 @@
-import { integer, primaryKey, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { integer, primaryKey, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { agentKinds } from "@/lib/agents";
 import type { FilterProfileSettings } from "@/lib/filter-profiles";
 import type { FlowmarkModel } from "@/lib/flowmark";
@@ -59,8 +60,12 @@ export const filterProfiles = sqliteTable(
     repo: text("repo").notNull(),
     name: text("name").notNull(),
     settings: text("settings", { mode: "json" }).$type<FilterProfileSettings>().notNull(),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
   },
-  t => [unique().on(t.sourceId, t.repo, t.name)],
+  t => [
+    unique().on(t.sourceId, t.repo, t.name),
+    uniqueIndex("filter_profiles_default").on(t.sourceId, t.repo).where(sql`${t.isDefault} = 1`),
+  ],
 );
 
 /** A local conversation with an agent about lines of a pull request's diff, at the head commit it was asked on. */

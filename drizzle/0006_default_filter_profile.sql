@@ -1,0 +1,2 @@
+ALTER TABLE `filter_profiles` ADD `is_default` integer DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX `filter_profiles_default` ON `filter_profiles` (`source_id`,`repo`) WHERE "filter_profiles"."is_default" = 1;

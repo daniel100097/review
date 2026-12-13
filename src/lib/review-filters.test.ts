@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { type FilterRules } from "./filter-rules";
-import { captureReviewFilters, readReviewFilters, reviewFilterActions, updateReviewFilters } from "./review-filters";
+import { captureReviewFilters, createReviewFilterActions, readReviewFilters, updateReviewFilters } from "./review-filters";
 
+const reviewFilterActions = createReviewFilterActions(false);
 const base = "https://review.example/sources/1/repo/pull/2";
 const exactRules: FilterRules = {
   version: 1,
@@ -24,6 +25,7 @@ test("fresh URLs have no active or saved filters", () => {
     rulesEnabled: false,
     error: "",
     hasFilters: false,
+    canApplyDefault: true,
   });
 });
 
@@ -110,6 +112,10 @@ function withBrowser(run: (location: { href: string }, pushes: { state: unknown;
   const pushes: { state: unknown; href: string }[] = [];
   const history = {
     state: { scroll: 42 },
+    replaceState(state: unknown, _: string, url: string | URL) {
+      expect(state).toEqual({ scroll: 42 });
+      location.href = new URL(url, location.href).href;
+    },
     pushState(state: unknown, _: string, url: string | URL) {
       location.href = new URL(url, location.href).href;
       pushes.push({ state, href: location.href });
@@ -153,7 +159,7 @@ test("consecutive setters preserve all filters and history state, with full larg
     expect(readReviewFilters(new URL(location.href))).toEqual({
       hideTests: true, hideCommentChanges: true, hideReviewComments: true,
       hiddenFolders: [" src/日本 語/ ", "src//other"], by: "Zoë",
-      rules, rulesEnabled: true, error: "", hasFilters: true,
+      rules, rulesEnabled: true, error: "", hasFilters: true, canApplyDefault: false,
     });
     expect(new URL(location.href).hash).toBe(fragment);
     expect(new URL(location.href).search.length).toBeLessThan(300);
@@ -256,5 +262,34 @@ test("profile capture includes only applied settings and validates before saving
     expect(() => reviewFilterActions.replace({ ...saved, rules: { version: 2, rules: [] } as unknown as FilterRules })).toThrow();
     expect(location.href).toBe(initial);
     expect(pushes).toHaveLength(0);
+  });
+});
+
+test("explicit review links always take precedence over a project default", () => {
+  for (const suffix of [
+    "?hideTests=0", "?hideCommentChanges=1", "?hideReviewComments=1", "?hideFolder=vendor", "?by=alice",
+    "#rules=%7B", "#rulesPaused=1", "?skipDefault=1",
+  ]) {
+    expect(readReviewFilters(new URL(base + suffix)).canApplyDefault).toBe(false);
+  }
+});
+
+test("project defaults replace the initial history entry and clearing the view survives reload", () => {
+  withBrowser((location, pushes) => {
+    const actions = createReviewFilterActions(true);
+    const saved = captureReviewFilters(readReviewFilters(new URL(base + "?hideFolder=vendor")), "Hide generated files");
+    actions.replace({ ...saved, rules: exactRules, rulesEnabled: true }, true);
+    expect(pushes).toHaveLength(0);
+    expect(readReviewFilters(new URL(location.href))).toMatchObject({
+      hiddenFolders: ["vendor"], rules: exactRules, rulesEnabled: true, canApplyDefault: false,
+    });
+    actions.reset();
+    expect(pushes).toHaveLength(1);
+    expect(location.href).toBe(`${base}?view=split&skipDefault=1#anchor=diff%2F42`);
+    expect(readReviewFilters(new URL(location.href))).toMatchObject({ hasFilters: false, canApplyDefault: false });
+    actions.replace(saved);
+    expect(location.href).not.toContain("skipDefault");
+    actions.clearFolders();
+    expect(readReviewFilters(new URL(location.href))).toMatchObject({ hasFilters: false, canApplyDefault: false });
   });
 });

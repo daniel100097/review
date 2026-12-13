@@ -84,7 +84,7 @@ test("persists complete settings across processes and lists trimmed names in ord
     };
     const zulu = await api.save({ ...scope, name: "  Zulu  ", settings: full });
     const alpha = await api.save({ ...scope, name: "Alpha", settings });
-    assert.deepEqual(zulu, { id: 1, name: "Zulu", settings: full });
+    assert.deepEqual(zulu, { id: 1, name: "Zulu", settings: full, isDefault: false });
     assert.deepEqual(await api.list(scope), [alpha, zulu]);
     assert.deepEqual(await filterProfilesRouter.createCaller({}).list(scope), [alpha, zulu]);
   `, path);
@@ -118,6 +118,41 @@ test("isolates names, lists, and updates across repositories and sources", async
     }
     assert.deepEqual(await api.list({ ...scope, repo: "empty/repo" }), []);
   `);
+});
+
+test("defaults persist per source and repository and switch atomically", async () => {
+  const path = databasePath();
+  await run(`
+    const scopes = [scope, { ...scope, repo: "owner/other" }, { ...scope, sourceId: 2 }];
+    for (const current of scopes) {
+      const saved = await api.save({ ...current, name: "Daily", settings });
+      await api.setDefault({ ...current, id: saved.id, isDefault: true });
+    }
+    const second = await api.save({ ...scope, name: "Other", settings });
+    assert.throws(() => db.update(filterProfiles).set({ isDefault: true })
+      .where(eq(filterProfiles.id, second.id)).run(), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+    await api.setDefault({ ...scope, id: second.id, isDefault: true });
+    const updated = await api.save({ ...scope, id: second.id, name: "Other", settings: { ...settings, hideTests: false } });
+    assert.equal(updated.isDefault, true);
+    for (const current of scopes.slice(1)) {
+      const [other] = await api.list(current);
+      assert.equal(other.isDefault, true);
+      await assert.rejects(api.setDefault({ ...scope, id: other.id, isDefault: true }), { code: "NOT_FOUND" });
+      await assert.rejects(api.setDefault({ ...scope, id: other.id, isDefault: false }), { code: "NOT_FOUND" });
+      assert.equal((await api.list(current))[0].isDefault, true);
+    }
+  `, path);
+  await run(`
+    const [first, second] = await api.list(scope);
+    assert.equal(first.isDefault, false);
+    assert.equal(second.isDefault, true);
+    assert.equal(second.settings.hideTests, false);
+    await api.setDefault({ ...scope, id: second.id, isDefault: false });
+    assert.equal((await api.list(scope)).some(p => p.isDefault), false);
+    await api.setDefault({ ...scope, id: first.id, isDefault: true });
+    await api.remove({ ...scope, id: first.id });
+    assert.deepEqual(await api.list(scope), [{ ...second, isDefault: false }]);
+  `, path);
 });
 
 test("rejects duplicate creates and renames, updates in place, and reports missing IDs", async () => {

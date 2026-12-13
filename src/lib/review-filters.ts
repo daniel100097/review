@@ -8,9 +8,14 @@ const fragmentKeys = ["rules", "rulesPaused"];
 type ToggleKey = "hideTests" | "hideCommentChanges" | "hideReviewComments";
 type FilterUpdate = (query: URLSearchParams, fragment: URLSearchParams) => void;
 
+function hasFilterParams(query: URLSearchParams, fragment: URLSearchParams) {
+  return queryKeys.some(key => query.has(key)) || fragmentKeys.some(key => fragment.has(key));
+}
+
 export function readReviewFilters(url: URL) {
   const query = url.searchParams;
   const fragment = new URLSearchParams(url.hash.slice(1));
+  const hasFilters = hasFilterParams(query, fragment);
   let rules: FilterRules | undefined;
   let error = "";
   const text = fragment.get("rules");
@@ -31,7 +36,8 @@ export function readReviewFilters(url: URL) {
     rules,
     rulesEnabled: Boolean(rules && fragment.get("rulesPaused") !== "1"),
     error,
-    hasFilters: queryKeys.some(key => query.has(key)) || fragmentKeys.some(key => fragment.has(key)),
+    hasFilters,
+    canApplyDefault: !hasFilters && query.get("skipDefault") !== "1",
   };
 }
 
@@ -45,10 +51,6 @@ export function updateReviewFilters(url: URL, update: FilterUpdate): URL {
   if (query.toString() !== previousQuery) next.search = query.toString();
   if (fragment.toString() !== previousFragment) next.hash = fragment.toString();
   return next;
-}
-
-function changeFilters(update: FilterUpdate) {
-  navigate(updateReviewFilters(new URL(window.location.href), update), { state: history.state });
 }
 
 /** Save applied filters; the editor's unreviewed JSON draft is deliberately excluded. */
@@ -78,52 +80,65 @@ function writeRules(fragment: URLSearchParams, rules: FilterRules | undefined, e
 }
 
 // These actions read the URL at call time, including consecutive calls before React renders.
-export const reviewFilterActions = {
-  setToggle(key: ToggleKey, value: boolean) {
-    changeFilters(query => value ? query.set(key, "1") : query.delete(key));
-  },
-  setFolderHidden(path: string, hidden: boolean) {
-    changeFilters(query => {
-      const folders = new Set(query.getAll("hideFolder").filter(Boolean));
-      if (hidden && path) folders.add(path);
-      else folders.delete(path);
-      query.delete("hideFolder");
-      for (const folder of folders) query.append("hideFolder", folder);
+export function createReviewFilterActions(hasDefault: boolean) {
+  function changeFilters(update: FilterUpdate, replace = false) {
+    const next = updateReviewFilters(new URL(window.location.href), (query, fragment) => {
+      update(query, fragment);
+      // An explicitly empty view must stay empty when reloaded or shared.
+      if (hasDefault && !hasFilterParams(query, fragment)) query.set("skipDefault", "1");
+      else query.delete("skipDefault");
     });
-  },
-  /** Unhides every folder in one history entry, so Back restores them all at once. */
-  clearFolders() {
-    changeFilters(query => query.delete("hideFolder"));
-  },
-  setContributor(by?: string) {
-    changeFilters(query => by ? query.set("by", by) : query.delete("by"));
-  },
-  setRules(rules: FilterRules | undefined, enabled: boolean) {
-    const parsed = rules === undefined ? undefined : parseFilterRules(JSON.stringify(rules));
-    changeFilters((_, fragment) => writeRules(fragment, parsed, enabled));
-  },
-  replace(settings: FilterProfileSettings) {
-    const parsed = filterProfileSettingsSchema.parse(settings);
-    changeFilters((query, fragment) => {
-      for (const key of queryKeys) query.delete(key);
-      for (const key of ["hideTests", "hideCommentChanges", "hideReviewComments"] as const) {
-        if (parsed[key]) query.set(key, "1");
-      }
-      for (const folder of new Set(parsed.hiddenFolders)) query.append("hideFolder", folder);
-      if (parsed.by) query.set("by", parsed.by);
-      writeRules(fragment, parsed.rules, parsed.rulesEnabled);
-    });
-  },
-  reset() {
-    changeFilters((query, fragment) => {
-      for (const key of queryKeys) query.delete(key);
-      for (const key of fragmentKeys) fragment.delete(key);
-    });
-  },
-};
+    navigate(next, { state: history.state, replace });
+  }
 
-export function useReviewFilters() {
+  return {
+    setToggle(key: ToggleKey, value: boolean) {
+      changeFilters(query => value ? query.set(key, "1") : query.delete(key));
+    },
+    setFolderHidden(path: string, hidden: boolean) {
+      changeFilters(query => {
+        const folders = new Set(query.getAll("hideFolder").filter(Boolean));
+        if (hidden && path) folders.add(path);
+        else folders.delete(path);
+        query.delete("hideFolder");
+        for (const folder of folders) query.append("hideFolder", folder);
+      });
+    },
+    /** Unhides every folder in one history entry, so Back restores them all at once. */
+    clearFolders() {
+      changeFilters(query => query.delete("hideFolder"));
+    },
+    setContributor(by?: string) {
+      changeFilters(query => by ? query.set("by", by) : query.delete("by"));
+    },
+    setRules(rules: FilterRules | undefined, enabled: boolean) {
+      const parsed = rules === undefined ? undefined : parseFilterRules(JSON.stringify(rules));
+      changeFilters((_, fragment) => writeRules(fragment, parsed, enabled));
+    },
+    replace(settings: FilterProfileSettings, asDefault = false) {
+      const parsed = filterProfileSettingsSchema.parse(settings);
+      changeFilters((query, fragment) => {
+        for (const key of queryKeys) query.delete(key);
+        for (const key of ["hideTests", "hideCommentChanges", "hideReviewComments"] as const) {
+          if (parsed[key]) query.set(key, "1");
+        }
+        for (const folder of new Set(parsed.hiddenFolders)) query.append("hideFolder", folder);
+        if (parsed.by) query.set("by", parsed.by);
+        writeRules(fragment, parsed.rules, parsed.rulesEnabled);
+      }, asDefault);
+    },
+    reset() {
+      changeFilters((query, fragment) => {
+        for (const key of queryKeys) query.delete(key);
+        for (const key of fragmentKeys) fragment.delete(key);
+      });
+    },
+  };
+}
+
+export function useReviewFilters(hasDefault: boolean) {
   const href = useLocationProperty(() => window.location.href);
   const state = useMemo(() => readReviewFilters(new URL(href)), [href]);
-  return { ...state, ...reviewFilterActions };
+  const actions = useMemo(() => createReviewFilterActions(hasDefault), [hasDefault]);
+  return { ...state, ...actions };
 }
