@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>codereview-ui</title>
+  <rect width="64" height="64" rx="14" fill="#4c1d95"/>
+  <path d="m40 40 13 13" stroke="#c4b5fd" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="28" cy="28" r="18" fill="#fff"/>
+  <path d="M19 23h4m-2-2v4" stroke="#16a34a" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M28 23h9" stroke="#16a34a" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M19 33h4" stroke="#dc2626" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M28 33h6" stroke="#dc2626" stroke-width="4.5" stroke-linecap="round"/>
+</svg>
