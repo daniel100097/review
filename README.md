@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="64" height="64" alt="codereview-ui logo">
+
 # codereview-ui
 
 A local code review UI for GitLab merge requests and Forgejo/Gitea pull requests.
